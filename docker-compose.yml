@@ -1,0 +1,89 @@
+name: devteam-ai
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-devteam}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devteam}
+      POSTGRES_DB: ${POSTGRES_DB:-devteam}
+    volumes:
+      - devteam-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-devteam} -d ${POSTGRES_DB:-devteam}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-devteam}:${POSTGRES_PASSWORD:-devteam}@db:5432/${POSTGRES_DB:-devteam}
+      SECRET_KEY: ${SECRET_KEY:-devteam-insecure-change-me-in-production}
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
+      REQUIRE_APPROVAL: ${REQUIRE_APPROVAL:-true}
+      MAX_REPAIR_ATTEMPTS: ${MAX_REPAIR_ATTEMPTS:-3}
+      MOCK_INJECT_BUG: ${MOCK_INJECT_BUG:-true}
+      AI_MODEL_PROVIDER: ${AI_MODEL_PROVIDER:-}
+      AI_MODEL_NAME: ${AI_MODEL_NAME:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # Inside this container, generated tests execute in a separate process
+      # constrained to the container. Set DOCKER_EXECUTION_ENABLED=true and mount
+      # the Docker socket to use the dedicated devteam-sandbox image instead.
+      DOCKER_EXECUTION_ENABLED: ${DOCKER_EXECUTION_ENABLED:-false}
+      SANDBOX_IMAGE: devteam-sandbox:latest
+      WORKSPACES_DIR: /data/workspaces
+      CORS_ORIGINS: http://localhost:${WEB_PORT:-8080},http://127.0.0.1:${WEB_PORT:-8080}
+      SEED_DEMO_USER: ${SEED_DEMO_USER:-true}
+      DEMO_EMAIL: ${DEMO_EMAIL:-demo@devteam.ai}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo1234}
+    volumes:
+      - devteam-workspaces:/data/workspaces
+      # Uncomment both lines to enable dedicated sandbox containers.
+      # - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Build-only helper that produces the curated sandbox image. The container
+  # exits immediately; the image remains for `DOCKER_EXECUTION_ENABLED=true`.
+  sandbox:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.sandbox
+    image: devteam-sandbox:latest
+    command: ["python", "-m", "pytest", "--version"]
+    restart: "no"
+
+volumes:
+  devteam-db:
+  devteam-workspaces:

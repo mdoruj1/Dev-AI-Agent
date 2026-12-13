@@ -1,0 +1,25 @@
+# Curated, network-less sandbox image for executing generated pytest suites.
+#
+# Run with (see backend/app/tools/sandbox.py):
+#   docker run --rm --network none --memory 512m --cpus 1 \
+#     --pids-limit 256 --cap-drop ALL --security-opt no-new-privileges \
+#     -v <workspace>:/app -w /app devteam-sandbox:latest python -m pytest -q
+FROM python:3.13-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Only the libraries a generated FastAPI project needs to run its tests.
+RUN pip install --no-cache-dir \
+        "fastapi==0.120.1" \
+        "httpx==0.28.1" \
+        "pytest==9.0.3" \
+        "pytest-cov==7.1.0"
+
+WORKDIR /app
+
+# The container is always launched with --network none, --cap-drop ALL and
+# resource limits. A final smoke command makes the image self-documenting.
+CMD ["python", "-m", "pytest", "--version"]
